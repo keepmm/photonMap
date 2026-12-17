@@ -10,8 +10,9 @@ class Image;
 struct Photon;
 
 /// @brief 画像の全部の画素を計算する
-/// @note  先に TE::JobSystem を開始しておくと、全部のスレッドで手分けする
-void Render(Image& image);
+/// @param samples 1 画素あたりの回数
+/// @param photons 渡すとフォトンから明るさを求める。nullptr なら直接光だけ
+void Render(Image& image,int samples, const std::vector<Photon>* photons = nullptr);
 
 
 // フォトンが当たった場所を点で描く。確認用

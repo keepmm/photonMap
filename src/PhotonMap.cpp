@@ -8,7 +8,7 @@
 namespace
 {
 	constexpr int kMaxBounces = 16;
-	constexpr float kMaxPlaneDistance = 1e-2f;
+	constexpr float kMaxPlaneDistance = 1e-2f;	// 同じ面の上とみなす、面からのずれ
 }
 
 std::vector<Photon> TracePhotons(int count, TE::RandomGenerator& random)
@@ -64,4 +64,38 @@ std::vector<Photon> TracePhotons(int count, TE::RandomGenerator& random)
 	}
 
 	return photons;
+}
+
+TE::Color EstimateRadiance(const std::vector<Photon>& photons, const Hit& hit, float radius)
+{
+	TE::Color flux = TE::Color::black;
+	for (const Photon& photon : photons)
+	{
+		// 半径の外は数えない。平方根は重いので、２乗のまま比べる
+		const TE::Vector3 offset = photon.position - hit.position;
+		if (offset.SqrMagnitude() > radius * radius)
+		{
+			continue;
+		}
+
+		// 角の近くで、隣の壁に当たったフォトンまで数えないようにする
+		if (TE::Mathf::Abs(TE::Vector3::Dot(offset, hit.normal)) > kMaxPlaneDistance)
+		{
+			continue;
+		}
+
+		// 面の裏側から来たフォトンは数えない
+		if (TE::Vector3::Dot(photon.direction, hit.normal) <= 0.0f)
+		{
+			continue;
+		}
+
+		// 最終的な光力を加算
+		flux = flux + photon.power;
+	}
+
+	// 光の量の合計を円の面積で割り、BRDF(色 / π) を掛ける
+	const float area = TE::Mathf::PI * radius * radius;
+	const TE::Color BRDF = hit.color / TE::Mathf::PI;
+	return BRDF * flux / area;
 }

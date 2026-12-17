@@ -20,6 +20,16 @@ namespace
 	constexpr int kWidth = 512;
 	constexpr int kHeight = 512;
 	constexpr int kPhotonCount = 200000;
+
+	void FAILED(const char* path)
+	{
+		std::fprintf(stderr, "failed to write %s\n", path);
+	}
+
+	void SUCCESS(const char* path)
+	{
+		std::printf("wrote %s\n", path);
+	}
 }
 
 int main()
@@ -30,17 +40,17 @@ int main()
 
 	Image image(kWidth, kHeight);
 	const auto start = std::chrono::steady_clock::now();
-	Render(image);
+	Render(image,64);
 	const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
 	std::printf("render: %.3f s (%u threads)\n", elapsed.count(), TE::JobSystem::ThreadCount());
 
 	const char* path = PM_OUTPUT_DIR "/out.bmp";
 	if (!image.SaveBmp(path))
 	{
-		std::fprintf(stderr, "failed to write %s\n", path);
+		FAILED(path);
 		return 1;
 	}
-	std::printf("wrote %s\n", path);
+	SUCCESS(path);
 
 	// フォトンを飛ばして、当たった場所を別の画像に描く
 	TE::RandomGenerator random(12345);
@@ -53,9 +63,29 @@ int main()
 	const char* photonPath = PM_OUTPUT_DIR "/photons.bmp";
 	if (!photonImage.SaveBmp(photonPath))
 	{
-		std::fprintf(stderr, "failed to write %s\n", photonPath);
+		FAILED(photonPath);
 		return 1;
 	}
-	std::printf("wrote %s\n", photonPath);
+	SUCCESS(photonPath);
+
+	// フォトンから明るさを求めた絵
+	Image estimateImage(kWidth, kHeight);
+	const auto estimateStart = std::chrono::steady_clock::now();
+	// Imageを描画
+	Render(estimateImage, 4, &photons);
+	const std::chrono::duration<double> estimateElapsed = std::chrono::steady_clock::now() - estimateStart;
+	std::printf("estimate: %.3f s\n", estimateElapsed.count());
+
+	// ファイル名指定
+	const char* estimatePath = PM_OUTPUT_DIR "/estimate.bmp";
+	// 指定したPathにImageで焼いたBMPを保存
+	if (!estimateImage.SaveBmp(estimatePath))
+	{
+		// 失敗出力
+		FAILED(estimatePath);
+		return 1;
+	}
+	// 成功出力
+	SUCCESS(estimatePath);
 	return 0;
 }
