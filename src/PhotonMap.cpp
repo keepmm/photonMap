@@ -5,10 +5,41 @@
 
 #include "Math/Math.hpp"
 
+#include <algorithm>
+#include <utility>
+
 namespace
 {
 	constexpr int kMaxBounces = 16;
 	constexpr float kMaxPlaneDistance = 1e-2f;	// 同じ面の上とみなす、面からのずれ
+
+	// hitの明るさに数えてよいフォトンか
+	bool IsNearby(const Photon& photon, const Hit& hit, float radius)
+	{
+		// 半径の外は数えない。平方根は重いので、二乗のまま比べる
+				// 半径の外は数えない。平方根は重いので、２乗のまま比べる
+		const TE::Vector3 offset = photon.position - hit.position;
+		if (offset.SqrMagnitude() > radius * radius)
+		{
+			return false;
+		}
+
+		// 角の近くで、隣の壁に当たったフォトンまで数えないようにする
+		if (TE::Mathf::Abs(TE::Vector3::Dot(offset, hit.normal)) > kMaxPlaneDistance)
+		{
+			return false;
+		}
+
+		// 面の裏側から来たフォトンは数えない
+		return TE::Vector3::Dot(photon.direction, hit.normal) > 0.0f;
+	}
+
+	TE::Color ToRadiance(const TE::Color& flux, const Hit& hit, float radius)
+	{
+		const float area = TE::Mathf::PI * radius * radius;
+		const TE::Color brdf = hit.color / TE::Mathf::PI;
+		return brdf * flux / area;
+	}
 }
 
 std::vector<Photon> TracePhotons(int count, TE::RandomGenerator& random)
@@ -71,31 +102,83 @@ TE::Color EstimateRadiance(const std::vector<Photon>& photons, const Hit& hit, f
 	TE::Color flux = TE::Color::black;
 	for (const Photon& photon : photons)
 	{
-		// 半径の外は数えない。平方根は重いので、２乗のまま比べる
-		const TE::Vector3 offset = photon.position - hit.position;
-		if (offset.SqrMagnitude() > radius * radius)
+		if (IsNearby(photon, hit, radius))
 		{
-			continue;
+			flux = flux + photon.power;
 		}
+	}
+	return ToRadiance(flux, hit, radius);
+}
 
-		// 角の近くで、隣の壁に当たったフォトンまで数えないようにする
-		if (TE::Mathf::Abs(TE::Vector3::Dot(offset, hit.normal)) > kMaxPlaneDistance)
-		{
-			continue;
-		}
+PhotonMap::PhotonMap(std::vector<Photon> photons)
+	: m_Photons(std::move(photons))
+{
+	Build(0, static_cast<int>(m_Photons.size()));
+}
 
-		// 面の裏側から来たフォトンは数えない
-		if (TE::Vector3::Dot(photon.direction, hit.normal) <= 0.0f)
-		{
-			continue;
-		}
+// beginからend - 1までを木にする。真ん中が節、その左が左の子、右が右の子になる
+void PhotonMap::Build(int begin, int end)
+{
+	if (end - begin <= 1)
+	{
+		return;
+	}
 
-		// 最終的な光力を加算
+	// 範囲を囲む箱を求める
+	TE::Vector3 boxMin = m_Photons[begin].position;
+	TE::Vector3 boxMax = boxMin;
+	for (int i = begin + 1; i < end; ++i)
+	{
+		boxMin = TE::Vector3::Min(boxMin, m_Photons[i].position);
+		boxMax = TE::Vector3::Max(boxMax, m_Photons[i].position);
+	}
+
+	// 一番長い軸で分ける
+	const TE::Vector3 size = boxMax - boxMin;
+	int axis = 0;
+	if (size[1] > size[axis]) { axis = 1; }
+	if (size[2] > size[axis]) { axis = 2; }
+
+	// 真ん中の順位のフォトンを中央に置き、小さいものを左、大きいものを右に集める
+	const int middle = (begin + end) / 2;
+	std::nth_element(
+		m_Photons.begin() + begin, m_Photons.begin() + middle, m_Photons.begin() + end,
+		[axis](const Photon& a, const Photon& b) { return a.position[axis] < b.position[axis]; });
+	m_Photons[middle].splitAxis = axis;
+
+	Build(begin, middle);
+	Build(middle + 1, end);
+}
+
+void PhotonMap::Gather(int begin, int end, const Hit& hit, float radius, TE::Color& flux) const
+{
+	if (begin >= end)
+	{
+		return;
+	}
+
+	const int middle = (begin + end) / 2;
+	const Photon& photon = m_Photons[middle];
+	if (IsNearby(photon, hit, radius))
+	{
 		flux = flux + photon.power;
 	}
 
-	// 光の量の合計を円の面積で割り、BRDF(色 / π) を掛ける
-	const float area = TE::Mathf::PI * radius * radius;
-	const TE::Color BRDF = hit.color / TE::Mathf::PI;
-	return BRDF * flux / area;
+	// 分けた面までの距離。半径の範囲が面をまたがなければ、反対側は見なくてよい
+	const float distance = hit.position[photon.splitAxis] - photon.position[photon.splitAxis];
+	if (distance <= radius)
+	{
+		Gather(begin, middle, hit, radius, flux);
+	}
+	if (distance >= -radius)
+	{
+		Gather(middle + 1, end, hit, radius, flux);
+	}
+}
+
+TE::Color PhotonMap::EstimateRadiance(const Hit& hit, float radius) const
+{
+	TE::Color flux = TE::Color::black;
+	Gather(0, static_cast<int>(m_Photons.size()), hit, radius, flux);
+	return ToRadiance(flux, hit, radius);
 }

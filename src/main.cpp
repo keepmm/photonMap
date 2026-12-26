@@ -68,11 +68,18 @@ int main()
 	}
 	SUCCESS(photonPath);
 
+	// フォトンをkd-treeに並べる
+	const auto buildStart = std::chrono::steady_clock::now();
+	const PhotonMap photonMap(photons);
+	const std::chrono::duration<double> buildElapsed =
+		std::chrono::steady_clock::now() - buildStart;
+	std::printf("build : %.3f s\n", buildElapsed.count());
+
 	// フォトンから明るさを求めた絵
 	Image estimateImage(kWidth, kHeight);
 	const auto estimateStart = std::chrono::steady_clock::now();
 	// Imageを描画
-	Render(estimateImage, 4, &photons);
+	Render(estimateImage, 4, &photonMap);
 	const std::chrono::duration<double> estimateElapsed = std::chrono::steady_clock::now() - estimateStart;
 	std::printf("estimate: %.3f s\n", estimateElapsed.count());
 

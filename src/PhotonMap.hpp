@@ -12,6 +12,7 @@ struct Photon
 	TE::Vector3 position;
 	TE::Vector3 direction;	// フォトンが来た方向・、面から外へ向かう向き
 	TE::Color power;		// 運んでいる光の量(放射束)
+	int splitAxis = 0;		// kd-treeで、どの軸で左右に分けたか
 };
 
 struct Hit;
@@ -20,5 +21,17 @@ struct Hit;
 std::vector<Photon> TracePhotons(int count,
 	TE::RandomGenerator& random);
 
-// hitのまわりradiusのなかにあるフォトンから、その場所の明るさを求める
-TE::Color EstimateRadiance(const std::vector<Photon>& photons, const Hit& hit, float radius);
+class PhotonMap
+{
+public:
+	explicit PhotonMap(std::vector<Photon> photons);
+
+	// hitのまわりradiusのなかにあるフォトンから、その場所の明るさを求める
+	TE::Color EstimateRadiance(const Hit& hit, float radius) const;
+private:
+	void Build(int begin, int end);
+	void Gather(int begin, int end, const Hit& hit,
+		float radius, TE::Color& flux) const;
+
+	std::vector<Photon> m_Photons;
+};

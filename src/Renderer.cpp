@@ -17,7 +17,7 @@
 
 namespace
 {
-	constexpr float kEstimateRadius = 0.1f;	// フォトンを集める半径
+	constexpr float kEstimateRadius = 0.05f;	// フォトンを集める半径
 	constexpr int kMaxDepth = 16;		// 反射と屈折を追う回数の上限
 	const TE::Vector3 kEye{ 0.0f,0.0f,-3.0f };
 	constexpr float kHalfFov = 0.5f;	// 画角。tan(画角 / 2)
@@ -66,7 +66,7 @@ namespace
 	/// @param v 上端が 0、下端が 1
 	/// @param random この行専用の乱数。TE::Random::Value() はどのスレッドも同じ並びで始まるので使わない
 	/// @return リニアな色。sRGB への変換は Image がやる
-	TE::Color Trace(float u, float v, TE::RandomGenerator& random, const std::vector<Photon>* photons)
+	TE::Color Trace(float u, float v, TE::RandomGenerator& random, const PhotonMap* photonMap)
 	{
 		// カメラからレイを作る。
 		// エンジンの座標は左手系で、X が右、Y が上、Z が奥。v は下向きなので、上下を反転する
@@ -91,9 +91,9 @@ namespace
 
 			if (hit.surface == Surface::Diffuse)
 			{
-				if (photons != nullptr)
+				if (photonMap != nullptr)
 				{
-					return throughput * EstimateRadiance(*photons, hit, kEstimateRadius);
+					return throughput * photonMap->EstimateRadiance(hit, kEstimateRadius);
 				}
 				return throughput * DirectLight(hit, random);
 			}
@@ -105,7 +105,7 @@ namespace
 	}
 }
 
-void Render(Image& image, int samples, const std::vector<Photon>* photons)
+void Render(Image& image, int samples, const PhotonMap* photonMap)
 {
 	// 行ごとにスレッドへ配る。自分の行にしか書かないので、ロックは要らない
 	TE::ParallelFor(static_cast<std::uint32_t>(image.Height()), 1, [&](std::uint32_t begin, std::uint32_t end)
@@ -123,7 +123,7 @@ void Render(Image& image, int samples, const std::vector<Photon>* photons)
 					{
 						const float u = (static_cast<float>(x) + random.Value()) / static_cast<float>(image.Width());
 						const float v = (static_cast<float>(y) + random.Value()) / static_cast<float>(image.Height());
-						sum = sum + Trace(u, v, random, photons);
+						sum = sum + Trace(u, v, random, photonMap);
 					}
 					image.At(x, static_cast<int>(y)) = sum / static_cast<float>(samples);
 				}
