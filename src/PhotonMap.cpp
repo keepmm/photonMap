@@ -42,7 +42,7 @@ namespace
 	}
 }
 
-std::vector<Photon> TracePhotons(int count, TE::RandomGenerator& random)
+std::vector<Photon> TracePhotons(int count, TE::RandomGenerator& random, PhotonKind kind)
 {
 	const Quad& light = GetLight();
 	const TE::Vector3 lightNormal = QuadNormal(light);
@@ -61,6 +61,7 @@ std::vector<Photon> TracePhotons(int count, TE::RandomGenerator& random)
 		TE::Ray ray(start + lightNormal * kRayOffset,
 			SampleCosine(lightNormal, random));
 		TE::Color power = photonPower;
+		bool passedSpecular = false;	// 鏡かガラスを通ったか
 
 
 		for (int bounce = 0; bounce < kMaxBounces; ++bounce)
@@ -76,12 +77,24 @@ std::vector<Photon> TracePhotons(int count, TE::RandomGenerator& random)
 			{
 				power = power * hit.color;
 				ray = ScatterSpecular(ray, hit, random);
+				passedSpecular = true;
 				continue;
+			}
+
+			// 集光用は、鏡やガラスを通って当たった面で終わり
+			// 一度も通っていなければただの直接光だから記録しない
+			if (kind == PhotonKind::Caustic)
+			{
+				if (passedSpecular)
+				{
+					photons.push_back({ hit.position,-ray.direction,power });
+				}
+				break;
 			}
 
 			photons.push_back({ hit.position,-ray.direction,power });
 
-			// ロアシアンルーレット。
+			// ロシアンルーレット。
 			// 反射率の確率で跳ね返り、外れたら吸収されて終わり
 			const float survive = hit.color.MaxColorComponent();
 			if (random.Value() >= survive)
@@ -95,19 +108,6 @@ std::vector<Photon> TracePhotons(int count, TE::RandomGenerator& random)
 	}
 
 	return photons;
-}
-
-TE::Color EstimateRadiance(const std::vector<Photon>& photons, const Hit& hit, float radius)
-{
-	TE::Color flux = TE::Color::black;
-	for (const Photon& photon : photons)
-	{
-		if (IsNearby(photon, hit, radius))
-		{
-			flux = flux + photon.power;
-		}
-	}
-	return ToRadiance(flux, hit, radius);
 }
 
 PhotonMap::PhotonMap(std::vector<Photon> photons)

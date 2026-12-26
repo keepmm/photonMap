@@ -18,9 +18,10 @@
 namespace
 {
 	constexpr float kEstimateRadius = 0.05f;	// フォトンを集める半径
-	constexpr int kMaxDepth = 16;		// 反射と屈折を追う回数の上限
+	constexpr float kCausticRadius  = 0.03f;	// 集光のフォトンを集める半径。小さいほど輪郭がくっきりする
+	constexpr int kMaxDepth = 16;				// 反射と屈折を追う回数の上限
 	const TE::Vector3 kEye{ 0.0f,0.0f,-3.0f };
-	constexpr float kHalfFov = 0.5f;	// 画角。tan(画角 / 2)
+	constexpr float kHalfFov = 0.5f;			// 画角。tan(画角 / 2)
 
 	TE::Color DirectLight(const Hit& hit,
 		TE::RandomGenerator& random)
@@ -61,12 +62,45 @@ namespace
 		return brdf * light.emission * (cosSurface * cosLight * lightArea / (distance * distance));
 	}
 
+	// 他の面で跳ね返ってから届く光(間接光)を求める
+	TE::Color FinalGather(const Hit& hit,
+		TE::RandomGenerator& random, const PhotonMap& photonMap)
+	{
+		// 面から周りへランダムな向きに
+		// 一本だけレイを飛ばす
+		TE::Ray ray(hit.position + hit.normal * kRayOffset,
+			SampleCosine(hit.normal, random));
+
+		// 選ばれやすさで割ると、cosとπが約分されて反射率だけが残る
+		TE::Color throughput = hit.color;
+		for (int depth = 0; depth < kMaxDepth; ++depth)
+		{
+			// 光源に当たった分は、直接光と集光でもう数えているので足さない
+			Hit next;
+			if (!Intersect(ray, next) ||
+				next.emission.MaxColorComponent() > 0.0f)
+			{
+				return TE::Color::black;
+			}
+
+			// 当たった面がこちらへ出している明るさを
+			// フォトンマップで調べる
+			if (next.surface == Surface::Diffuse)
+			{
+				return throughput *
+					photonMap.EstimateRadiance(next, kEstimateRadius);
+			}
+
+			// 鏡とガラスは通り抜けて、その先の面を見る
+			throughput = throughput * next.color;
+			ray = ScatterSpecular(ray, next, random);
+		}
+		return TE::Color::black;
+	}
+
 	/// @brief 画面上の 1 点の色を求める
-	/// @param u 左端が 0、右端が 1
-	/// @param v 上端が 0、下端が 1
-	/// @param random この行専用の乱数。TE::Random::Value() はどのスレッドも同じ並びで始まるので使わない
-	/// @return リニアな色。sRGB への変換は Image がやる
-	TE::Color Trace(float u, float v, TE::RandomGenerator& random, const PhotonMap* photonMap)
+	TE::Color Trace(float u, float v, TE::RandomGenerator& random,
+		const PhotonMap* photonMap, const PhotonMap* causticMap)
 	{
 		// カメラからレイを作る。
 		// エンジンの座標は左手系で、X が右、Y が上、Z が奥。v は下向きなので、上下を反転する
@@ -91,6 +125,16 @@ namespace
 
 			if (hit.surface == Surface::Diffuse)
 			{
+				// 両方のマップがあれば、光を通り道で三つに分けて求め、最後に足す
+				if (photonMap != nullptr && causticMap != nullptr)
+				{
+					const TE::Color direct = DirectLight(hit, random);
+					const TE::Color caustic = causticMap->EstimateRadiance(hit, kCausticRadius);
+					const TE::Color indirect = FinalGather(hit, random, *photonMap);
+					return throughput * (direct + caustic + indirect);
+				}
+
+
 				if (photonMap != nullptr)
 				{
 					return throughput * photonMap->EstimateRadiance(hit, kEstimateRadius);
@@ -105,7 +149,7 @@ namespace
 	}
 }
 
-void Render(Image& image, int samples, const PhotonMap* photonMap)
+void Render(Image& image, int samples, const PhotonMap* photonMap, const PhotonMap* causticMap)
 {
 	// 行ごとにスレッドへ配る。自分の行にしか書かないので、ロックは要らない
 	TE::ParallelFor(static_cast<std::uint32_t>(image.Height()), 1, [&](std::uint32_t begin, std::uint32_t end)
@@ -123,7 +167,7 @@ void Render(Image& image, int samples, const PhotonMap* photonMap)
 					{
 						const float u = (static_cast<float>(x) + random.Value()) / static_cast<float>(image.Width());
 						const float v = (static_cast<float>(y) + random.Value()) / static_cast<float>(image.Height());
-						sum = sum + Trace(u, v, random, photonMap);
+						sum = sum + Trace(u, v, random, photonMap,causticMap);
 					}
 					image.At(x, static_cast<int>(y)) = sum / static_cast<float>(samples);
 				}

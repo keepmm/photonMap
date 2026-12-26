@@ -29,7 +29,7 @@ bool IntersectSphere(const TE::Ray& ray, const Sphere& sphere, float& t)
 
 bool IntersectQuad(const TE::Ray& ray, const Quad& quad, float& t)
 {
-	// レイが板と並行なら当たらない
+	// レイが板と平行なら当たらない
 	const TE::Vector3 normal = QuadNormal(quad);
 	const float denominator = TE::Vector3::Dot(normal, ray.direction);
 	if (TE::Mathf::Abs(denominator) < 1e-6f)

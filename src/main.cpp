@@ -20,6 +20,7 @@ namespace
 	constexpr int kWidth = 512;
 	constexpr int kHeight = 512;
 	constexpr int kPhotonCount = 200000;
+	constexpr int kCausticCount = 1000000;	// 集光用に飛ばすフォトンの数
 
 	void FAILED(const char* path)
 	{
@@ -92,6 +93,29 @@ int main()
 		FAILED(estimatePath);
 		return 1;
 	}
+
+	// 集光だけのフォトンマップを作る
+	const std::vector<Photon> causticPhotons =
+		TracePhotons(kCausticCount, random,
+			PhotonKind::Caustic);
+	std::printf("caustics: %zu\n", causticPhotons.size());
+	const PhotonMap causticMap(causticPhotons);
+
+	// 直接光、集光、間接光を足した、仕上げの絵
+	Image finalImage(kWidth, kHeight);
+	const auto finalStart = std::chrono::steady_clock::now();
+	Render(finalImage, 64, &photonMap, &causticMap);
+	const std::chrono::duration<double> finalElapsed = std::chrono::steady_clock::now() - finalStart;
+	std::printf("final: %.3f s\n", finalElapsed.count());
+
+	const char* finalPath = PM_OUTPUT_DIR "/final.bmp";
+	if (!finalImage.SaveBmp(finalPath))
+	{
+		FAILED(finalPath);
+		return 1;
+	}
+	SUCCESS(finalPath);
+
 	// 成功出力
 	SUCCESS(estimatePath);
 	return 0;
